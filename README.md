@@ -87,6 +87,8 @@ node bin/index.js init
 
 ### 2. Synchronize All Agents
 Compile your canonical configuration across supported output targets. Review your working tree first because `build` updates generated files in place. The exact file count depends on configuration such as modular rules and skills.
+
+If `mhai.config.json` contains invalid JSON, `build` exits with status `1` before generating files. Fix the JSON or restore a valid copy, then retry. Reporting commands such as `status`, `diff`, and `audit` require a valid config and leave the workspace untouched when it is missing. Start with `init` or `import` to create it explicitly.
 ```bash
 node bin/index.js build
 # or

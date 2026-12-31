@@ -68,12 +68,13 @@ console.log('   ✔ Passed: All modular files and directories successfully creat
 
 // Test 4: Modular Drift & Status Detection
 console.log('\n🔹 Test 4: Modular Status and Drift Verification...');
-let statusReport = checkStatus(DEFAULT_CANONICAL_SCHEMA, SANDBOX_DIR);
+const initializedConfig = JSON.parse(fs.readFileSync(path.join(SANDBOX_DIR, 'mhai.config.json'), 'utf8'));
+let statusReport = checkStatus(initializedConfig, SANDBOX_DIR);
 assert.strictEqual(statusReport.isClean, true, 'Status should be clean right after build');
 
 // Modify a modular rule manually to trigger drift
 fs.appendFileSync(path.join(cursorRulesDir, 'testing-policy.mdc'), '\n# Rogue Drift Rule\n', 'utf8');
-statusReport = checkStatus(DEFAULT_CANONICAL_SCHEMA, SANDBOX_DIR);
+statusReport = checkStatus(initializedConfig, SANDBOX_DIR);
 assert.strictEqual(statusReport.hasDrift, true, 'Drift must be detected in modular file');
 const driftedMdc = statusReport.results.find(r => r.file.includes('testing-policy.mdc'));
 assert.ok(driftedMdc, 'Drifted MDC file must be found in results');

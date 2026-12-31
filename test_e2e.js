@@ -101,11 +101,31 @@ assert.ok(antigravityContent.includes('A high-throughput FinTech microservice.')
 assert.ok(antigravityContent.includes('Do not bypass authentication middlewares.'));
 console.log('   ✔ Passed: Antigravity context received synchronized updates from Claude import.');
 
-// Stage 6: Edge-case - Corrupted / Non-JSON Config file recovery
-console.log('🔹 Stage 6: Testing Resilience against malformed JSON in config...');
-fs.writeFileSync(path.join(TEMP_DIR, 'mhai.config.json'), '{ "corrupted": true,, }', 'utf8');
-res = runCli('build');
-console.log(`   Result on corrupted JSON: exit code success = ${res.success}`);
+// Stage 6: Configuration errors must preserve the current workspace.
+console.log('🔹 Stage 6: Checking configuration error handling...');
+const configPath = path.join(TEMP_DIR, 'mhai.config.json');
+const agentPath = path.join(TEMP_DIR, 'CLAUDE.md');
+const originalAgent = fs.readFileSync(agentPath, 'utf8');
+for (const invalidConfig of ['{ "corrupted": true,, }', 'null', '[]']) {
+  fs.writeFileSync(configPath, invalidConfig, 'utf8');
+  for (const command of ['build', 'sync --merge', 'import claude', 'status --check']) {
+    assert.equal(runCli(command).success, false, `${command} should fail with invalid config`);
+    assert.equal(fs.readFileSync(configPath, 'utf8'), invalidConfig);
+    assert.equal(fs.readFileSync(agentPath, 'utf8'), originalAgent);
+  }
+}
+
+fs.unlinkSync(configPath);
+for (const command of ['status --check', 'diff', 'audit --strict', 'analyze', 'optimize']) {
+  assert.equal(runCli(command).success, false, `${command} should report missing config`);
+  assert.equal(fs.existsSync(configPath), false, `${command} must not create config`);
+}
+fs.mkdirSync(configPath);
+assert.equal(runCli('build').success, false, 'a directory in place of the config must fail');
+assert.equal(fs.readFileSync(agentPath, 'utf8'), originalAgent);
+fs.rmdirSync(configPath);
+assert.equal(runCli('build').success, true, 'build can recover missing config by importing existing instructions');
+assert.equal(fs.existsSync(configPath), true);
 
 // Cleanup
 cleanSandbox();

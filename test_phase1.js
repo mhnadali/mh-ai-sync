@@ -108,7 +108,8 @@ console.log('   ✔ Passed: Missing files accurately detected.');
 
 // Stage 3.b: In Sync
 execSync(`node "${path.join(__dirname, 'bin', 'index.js')}" build`, { cwd: statusMock });
-statusReport = checkStatus(DEFAULT_CANONICAL_SCHEMA, statusMock);
+const initializedConfig = JSON.parse(fs.readFileSync(path.join(statusMock, 'mhai.config.json'), 'utf8'));
+statusReport = checkStatus(initializedConfig, statusMock);
 assert.strictEqual(statusReport.hasMissing, false);
 assert.strictEqual(statusReport.hasDrift, false);
 assert.strictEqual(statusReport.isClean, true);
@@ -116,7 +117,7 @@ console.log('   ✔ Passed: Clean synchronized state accurately verified.');
 
 // Stage 3.c: Manual Drift Detection
 fs.appendFileSync(path.join(statusMock, 'CLAUDE.md'), '\n- Rogue Manual Rule added directly!\n', 'utf8');
-statusReport = checkStatus(DEFAULT_CANONICAL_SCHEMA, statusMock);
+statusReport = checkStatus(initializedConfig, statusMock);
 assert.strictEqual(statusReport.hasDrift, true);
 assert.strictEqual(statusReport.isClean, false);
 const driftedItem = statusReport.results.find(r => r.file === 'CLAUDE.md');
