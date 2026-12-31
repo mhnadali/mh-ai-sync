@@ -203,13 +203,15 @@ node bin/index.js dashboard
 # (or use alias)
 node bin/index.js ui
 
-# Launch local dark-mode Web GUI on http://localhost:3840
+# Launch local Web GUI on http://127.0.0.1:3840
 node bin/index.js dashboard --web
 node bin/index.js dashboard --web --port 8080
 
 # Print static snapshot and exit (ideal for scripts or CI reports)
 node bin/index.js dashboard --snapshot
 ```
+
+The web dashboard listens on the IPv4 loopback address. Local clients calling its `POST` endpoints must send `X-Mhai-Request: 1`, and endpoints that accept payloads require `Content-Type: application/json`.
 
 ### 12. Check Sync Status & Drift Detection
 Inspect whether any AI config has drifted or been modified manually:

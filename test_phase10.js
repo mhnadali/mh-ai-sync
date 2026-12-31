@@ -29,7 +29,7 @@ function cleanupTestDir() {
   }
 }
 
-function makeRequest(port, pathname, method = 'GET', body = null) {
+function makeRequest(port, pathname, method = 'GET', body = null, headers = {}) {
   return new Promise((resolve, reject) => {
     const options = {
       hostname: '127.0.0.1',
@@ -43,6 +43,8 @@ function makeRequest(port, pathname, method = 'GET', body = null) {
       options.headers['Content-Type'] = 'application/json';
       options.headers['Content-Length'] = Buffer.byteLength(body);
     }
+    if (method === 'POST') options.headers['X-Mhai-Request'] = '1';
+    Object.assign(options.headers, headers);
 
     const req = http.request(options, res => {
       let data = '';
@@ -81,7 +83,8 @@ async function runTests() {
         agentRules: ['Never break contracts']
       },
       modularRules: [],
-      skills: []
+      skills: [],
+      mcpServers: { example: { command: 'node', env: { PRIVATE_VALUE: 'private-fixture-value' } } }
     }, null, 2));
 
     // Test 1: getDashboardState on freshly initialized workspace
@@ -114,10 +117,9 @@ async function runTests() {
 
     // Test 4: Web Dashboard Server & REST API Endpoints
     console.log('\nTest 4: createDashboardServer REST APIs');
-    const testPort = 3848;
-    const server = createDashboardServer(testDir, testPort);
-
-    await new Promise((resolve) => server.listen(testPort, '127.0.0.1', resolve));
+    const server = createDashboardServer(testDir, 0);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const testPort = server.address().port;
 
     try {
       // 4.1 GET / (HTML)
@@ -131,13 +133,27 @@ async function runTests() {
       assert.strictEqual(statusRes.statusCode, 200);
       const statusJson = JSON.parse(statusRes.data);
       assert.strictEqual(statusJson.project.name, 'Dashboard Test Project');
+      assert.ok(!statusRes.data.includes('private-fixture-value'));
+      assert.strictEqual(statusRes.headers['cache-control'], 'no-store');
+      assert.strictEqual(statusRes.headers['access-control-allow-origin'], undefined);
+
+      const taskBody = JSON.stringify({ action: 'set', task: 'Task fixture' });
+      const localOrigin = `http://127.0.0.1:${testPort}`;
+      assert.strictEqual((await makeRequest(testPort, '/api/task', 'POST', taskBody, { Origin: 'https://example.test' })).statusCode, 403);
+      assert.strictEqual((await makeRequest(testPort, '/api/status', 'GET', null, { Host: `example.test:${testPort}` })).statusCode, 403);
+      assert.strictEqual((await makeRequest(testPort, '/api/task', 'POST', taskBody, { 'X-Mhai-Request': '' })).statusCode, 403);
+      assert.strictEqual((await makeRequest(testPort, '/api/task', 'POST', taskBody, { 'Content-Type': 'text/plain' })).statusCode, 415);
+      assert.strictEqual((await makeRequest(testPort, '/api/task', 'POST', '{')).statusCode, 400);
+      assert.strictEqual((await makeRequest(testPort, '/api/task', 'POST', JSON.stringify({ action: 'set', task: 1 }))).statusCode, 400);
+      assert.strictEqual((await makeRequest(testPort, '/api/task', 'POST', ' '.repeat(17 * 1024))).statusCode, 413);
+      assert.equal(JSON.parse((await makeRequest(testPort, '/api/status')).data).task.activeTask, null);
 
       // 4.3 POST /api/task (Set active task)
       const setTaskRes = await makeRequest(testPort, '/api/task', 'POST', JSON.stringify({
         action: 'set',
         task: 'Implement Mission Control Dashboard',
         note: 'Web API connected'
-      }));
+      }), { Origin: localOrigin });
       assert.strictEqual(setTaskRes.statusCode, 200);
 
       // Verify task updated via status API
@@ -150,6 +166,13 @@ async function runTests() {
       assert.strictEqual(auditRes.statusCode, 200);
       const auditJson = JSON.parse(auditRes.data);
       assert.strictEqual(typeof auditJson.isSecure, 'boolean');
+
+      const snapshotRes = await makeRequest(testPort, '/api/snapshots', 'POST', JSON.stringify({ tag: 'test' }));
+      assert.strictEqual(snapshotRes.statusCode, 201);
+      assert.ok(!snapshotRes.data.includes('private-fixture-value'));
+      const snapshotList = await makeRequest(testPort, '/api/snapshots');
+      assert.strictEqual(JSON.parse(snapshotList.data).count, 1);
+      assert.ok(!snapshotList.data.includes('private-fixture-value'));
 
       // 4.5 POST /api/task (Clear active task)
       const clearTaskRes = await makeRequest(testPort, '/api/task', 'POST', JSON.stringify({

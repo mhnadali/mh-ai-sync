@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const readline = require('readline');
+const { execFileSync } = require('child_process');
 
 const { sanitize } = require('./generators');
 const { checkStatus } = require('./status');
@@ -410,7 +411,12 @@ function getWebDashboardHtml() {
         // Task
         const taskBox = document.getElementById('taskContent');
         if (data.task && data.task.activeTask && data.task.status !== 'idle') {
-          taskBox.innerHTML = '<strong>' + data.task.activeTask + '</strong> <span class="badge badge-warning">' + data.task.status.toUpperCase() + '</span>';
+          const title = document.createElement('strong');
+          title.textContent = data.task.activeTask;
+          const badge = document.createElement('span');
+          badge.className = 'badge badge-warning';
+          badge.textContent = data.task.status.toUpperCase();
+          taskBox.replaceChildren(title, ' ', badge);
         } else {
           taskBox.innerHTML = '<span style="color: var(--text-muted)">Idle (No active task broadcasted)</span>';
         }
@@ -443,9 +449,14 @@ function getWebDashboardHtml() {
           const row = document.createElement('tr');
           const isOk = t.status === 'IN_SYNC';
           const badgeClass = isOk ? 'badge-success' : 'badge-warning';
-          row.innerHTML = '<td><strong>' + t.file + '</strong></td>' +
-                          '<td><span class="badge ' + badgeClass + '">' + t.status + '</span></td>' +
-                          '<td>' + (t.diffHint || 'Up to date with canonical schema') + '</td>';
+          const name = document.createElement('strong');
+          name.textContent = t.file;
+          row.insertCell().appendChild(name);
+          const badge = document.createElement('span');
+          badge.className = 'badge ' + badgeClass;
+          badge.textContent = t.status;
+          row.insertCell().appendChild(badge);
+          row.insertCell().textContent = t.diffHint || 'Up to date with canonical schema';
           tbody.appendChild(row);
         });
       } catch (err) {
@@ -453,32 +464,35 @@ function getWebDashboardHtml() {
       }
     }
 
+    async function dashboardAction(action, payload) {
+      const headers = { 'X-Mhai-Request': '1' };
+      if (payload) headers['Content-Type'] = 'application/json';
+      const response = await fetch('/api/' + action, {
+        method: 'POST', headers, body: payload ? JSON.stringify(payload) : undefined
+      });
+      if (response.ok) return true;
+      const result = await response.json();
+      alert(result.error || 'Dashboard action failed.');
+      return false;
+    }
+
     async function triggerAction(action) {
-      await fetch('/api/' + action, { method: 'POST' });
-      await loadDashboard();
+      if (await dashboardAction(action)) await loadDashboard();
     }
 
     async function promptTask() {
       const task = prompt("Enter new active goal to broadcast across Claude, Cursor, Antigravity:");
       if (task && task.trim()) {
         const note = prompt("Optional progress note (or leave blank):") || "";
-        await fetch('/api/task', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'set', task: task.trim(), note: note.trim() })
-        });
-        await triggerAction('sync');
+        if (await dashboardAction('task', { action: 'set', task: task.trim(), note: note.trim() })) {
+          await triggerAction('sync');
+        }
       }
     }
 
     async function clearTask() {
       if (confirm("Reset active task across all AI agents?")) {
-        await fetch('/api/task', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'clear' })
-        });
-        await triggerAction('sync');
+        if (await dashboardAction('task', { action: 'clear' })) await triggerAction('sync');
       }
     }
 
@@ -489,200 +503,192 @@ function getWebDashboardHtml() {
 </html>`;
 }
 
+class DashboardRequestError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function readDashboardPayload(req) {
+  const mediaType = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (mediaType !== 'application/json') {
+    throw new DashboardRequestError(415, 'Send an application/json request body.');
+  }
+
+  return new Promise((resolve, reject) => {
+    const maxBytes = 16 * 1024;
+    let size = 0;
+    const chunks = [];
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size <= maxBytes) {
+        chunks.push(chunk);
+      } else {
+        reject(new DashboardRequestError(413, 'The request body exceeds 16 KiB.'));
+      }
+    });
+    req.on('error', reject);
+    req.on('end', () => {
+      if (size > maxBytes) return;
+      let payload;
+      try {
+        payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        reject(new DashboardRequestError(400, 'Send a valid JSON object.'));
+        return;
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        reject(new DashboardRequestError(400, 'Send a valid JSON object.'));
+        return;
+      }
+      resolve(payload);
+    });
+  });
+}
+
+function snapshotSummary(snapshot) {
+  if (!snapshot) return null;
+  const { config, ...metadata } = snapshot;
+  return metadata;
+}
+
+function auditSummary(audit) {
+  return {
+    ...audit,
+    findings: audit.findings.map(({ file, rule, line }) => ({ file, rule, line }))
+  };
+}
+
 /**
- * Creates lightweight, zero-dependency HTTP server for the Web Dashboard.
+ * Creates the HTTP handler for the loopback dashboard.
  */
 function createDashboardServer(rootDir = process.cwd(), port = 3840) {
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url, `http://localhost:${port}`);
-    
-    // Set standard CORS & JSON headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  const commands = new Map([
+    ['/api/sync', { args: ['build'], message: 'Synchronized all agents' }],
+    ['/api/merge', { args: ['merge'], message: 'Absorbed manual drift into canonical state' }],
+    ['/api/pull', { args: ['pull'], message: 'Pulled team standards from remote registry' }],
+    ['/api/optimize', { args: ['optimize', '--apply'], message: 'Optimized guidelines and pruned token bloat' }]
+  ]);
+  const cliPath = path.join(__dirname, '..', 'bin', 'index.js');
+  const runCli = args => execFileSync(process.execPath, [cliPath, ...args], { cwd: rootDir, stdio: 'ignore' });
+  const configPath = path.join(rootDir, 'mhai.config.json');
 
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
+  const server = http.createServer({ requestTimeout: 15000 }, async (req, res) => {
+    const reply = (status, data) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(data));
+    };
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
 
-    // REST API Endpoints
-    if (url.pathname === '/api/status') {
-      const state = getDashboardState(rootDir);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(state));
-      return;
-    }
-
-    if (url.pathname === '/api/sync' && req.method === 'POST') {
-      try {
-        const { execSync } = require('child_process');
-        execSync(`node "${path.join(__dirname, '..', 'bin', 'index.js')}" build`, { cwd: rootDir, stdio: 'ignore' });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, message: 'Synchronized all agents' }));
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: false, error: err.message }));
+    try {
+      const actualPort = server.address().port;
+      const { host, origin } = req.headers;
+      if (host !== '127.0.0.1:' + actualPort && host !== 'localhost:' + actualPort) {
+        throw new DashboardRequestError(403, 'Use the local dashboard address.');
       }
-      return;
-    }
-
-    if (url.pathname === '/api/merge' && req.method === 'POST') {
-      try {
-        const { execSync } = require('child_process');
-        execSync(`node "${path.join(__dirname, '..', 'bin', 'index.js')}" merge`, { cwd: rootDir, stdio: 'ignore' });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, message: 'Absorbed manual drift into canonical state' }));
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: false, error: err.message }));
+      if (origin && origin !== 'http://' + host) {
+        throw new DashboardRequestError(403, 'Use the dashboard from the same origin.');
       }
-      return;
-    }
-
-    if (url.pathname === '/api/pull' && req.method === 'POST') {
-      try {
-        const { execSync } = require('child_process');
-        execSync(`node "${path.join(__dirname, '..', 'bin', 'index.js')}" pull`, { cwd: rootDir, stdio: 'ignore' });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, message: 'Pulled team standards from remote registry' }));
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: false, error: err.message }));
+      if (req.method === 'POST' && req.headers['x-mhai-request'] !== '1') {
+        throw new DashboardRequestError(403, 'The dashboard action header is required.');
       }
-      return;
-    }
 
-    if (url.pathname === '/api/optimize' && req.method === 'POST') {
-      try {
-        const { execSync } = require('child_process');
-        execSync(`node "${path.join(__dirname, '..', 'bin', 'index.js')}" optimize --apply`, { cwd: rootDir, stdio: 'ignore' });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, message: 'Optimized guidelines and pruned token bloat' }));
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: false, error: err.message }));
+      if (!req.url.startsWith('/') || req.url.startsWith('//')) {
+        throw new DashboardRequestError(400, 'Invalid request target.');
       }
-      return;
-    }
-
-    if (url.pathname === '/api/snapshots' && req.method === 'GET') {
-      const snaps = listSnapshots(rootDir);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, count: snaps.length, snapshots: snaps }));
-      return;
-    }
-
-    if (url.pathname === '/api/snapshots' && req.method === 'POST') {
-      let body = '';
-      req.on('data', chunk => { body += chunk; });
-      req.on('end', () => {
-        try {
-          const payload = JSON.parse(body || '{}');
-          const created = createSnapshot(rootDir, {
-            tag: payload.tag,
-            message: payload.message
-          });
-          res.writeHead(201, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, snapshot: created }));
-        } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: false, error: err.message }));
+      const pathname = new URL(req.url, 'http://' + host).pathname;
+      if (req.method === 'GET') {
+        if (pathname === '/' || pathname === '/dashboard') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(getWebDashboardHtml());
+          return;
         }
-      });
-      return;
-    }
-
-    if (url.pathname === '/api/rollback' && req.method === 'POST') {
-      let body = '';
-      req.on('data', chunk => { body += chunk; });
-      req.on('end', () => {
-        try {
-          const payload = JSON.parse(body || '{}');
-          const result = rollbackSnapshot(rootDir, payload.tag || payload.id);
-          const { execSync } = require('child_process');
-          execSync(`node "${path.join(__dirname, '..', 'bin', 'index.js')}" build`, { cwd: rootDir, stdio: 'ignore' });
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, result }));
-        } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: false, error: err.message }));
+        if (pathname === '/api/status') {
+          const state = getDashboardState(rootDir);
+          state.audit = auditSummary(state.audit);
+          state.mcp.servers = state.mcp.servers.map(({ name, command, isPreset, description }) => ({
+            name, command, isPreset, description
+          }));
+          state.snapshots.latest = snapshotSummary(state.snapshots.latest);
+          state.remotes.list = state.remotes.list.map(({ url, ...remote }) => remote);
+          return reply(200, state);
         }
-      });
-      return;
-    }
-
-    if (url.pathname === '/api/simulate' && req.method === 'POST') {
-      let body = '';
-      req.on('data', chunk => { body += chunk; });
-      req.on('end', () => {
-        try {
-          const payload = JSON.parse(body || '{}');
-          const cfg = sanitize(fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf8')) : {});
-          if (payload.prompt) {
-            const evalResult = evaluateCustomPrompt(cfg, payload.prompt);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true, result: evalResult }));
-          } else {
-            const suiteResult = runSimulationSuite(cfg);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true, result: suiteResult }));
-          }
-        } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: false, error: err.message }));
+        if (pathname === '/api/snapshots') {
+          const snapshots = listSnapshots(rootDir).map(snapshotSummary);
+          return reply(200, { success: true, count: snapshots.length, snapshots });
         }
-      });
-      return;
-    }
+      }
+      if (req.method === 'POST') {
+        const command = commands.get(pathname);
+        if (command) {
+          runCli(command.args);
+          return reply(200, { success: true, message: command.message });
+        }
+        if (pathname === '/api/audit') return reply(200, auditSummary(getDashboardState(rootDir).audit));
 
-    if (url.pathname === '/api/audit' && req.method === 'POST') {
-      const state = getDashboardState(rootDir);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(state.audit));
-      return;
-    }
-
-    if (url.pathname === '/api/task' && req.method === 'POST') {
-      let body = '';
-      req.on('data', chunk => { body += chunk; });
-      req.on('end', () => {
-        try {
-          const payload = JSON.parse(body || '{}');
-          if (payload.action === 'set' && payload.task) {
-            setActiveTask(payload.task, { note: payload.note }, rootDir);
-          } else if (payload.action === 'note' && payload.note) {
-            addTaskNote(payload.note, rootDir);
-          } else if (payload.action === 'clear') {
+        if (pathname === '/api/task') {
+          const { action, task, note } = await readDashboardPayload(req);
+          if (action === 'set' && typeof task === 'string' && task.trim() && (note === undefined || typeof note === 'string')) {
+            setActiveTask(task, { note }, rootDir);
+          } else if (action === 'note' && typeof note === 'string' && note.trim()) {
+            addTaskNote(note, rootDir);
+          } else if (action === 'clear') {
             clearActiveTask(rootDir);
+          } else {
+            throw new DashboardRequestError(400, 'Send a valid task action and its required fields.');
           }
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true }));
-        } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: false, error: err.message }));
+          return reply(200, { success: true });
         }
-      });
-      return;
+        if (pathname === '/api/snapshots') {
+          const { tag, message } = await readDashboardPayload(req);
+          if ((tag !== undefined && typeof tag !== 'string') || (message !== undefined && typeof message !== 'string')) {
+            throw new DashboardRequestError(400, 'Snapshot tag and message must be strings.');
+          }
+          const snapshot = createSnapshot(rootDir, { tag, message });
+          return reply(201, { success: true, snapshot: snapshotSummary(snapshot) });
+        }
+        if (pathname === '/api/rollback') {
+          const { tag, id } = await readDashboardPayload(req);
+          const target = tag || id;
+          if (typeof target !== 'string' || !target.trim()) {
+            throw new DashboardRequestError(400, 'Provide a snapshot tag or ID.');
+          }
+          const result = rollbackSnapshot(rootDir, target);
+          runCli(['build']);
+          return reply(200, {
+            success: true,
+            result: {
+              restoredSnapshot: snapshotSummary(result.restoredSnapshot),
+              backupSnapshot: snapshotSummary(result.backupSnapshot)
+            }
+          });
+        }
+        if (pathname === '/api/simulate') {
+          const { prompt } = await readDashboardPayload(req);
+          if (prompt !== undefined && typeof prompt !== 'string') {
+            throw new DashboardRequestError(400, 'The simulation prompt must be a string.');
+          }
+          const config = sanitize(fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf8')) : {});
+          const result = prompt ? evaluateCustomPrompt(config, prompt) : runSimulationSuite(config);
+          return reply(200, { success: true, result });
+        }
+      }
+      return reply(404, { error: 'Not found.' });
+    } catch (error) {
+      if (error instanceof DashboardRequestError) {
+        return reply(error.status, { success: false, error: error.message });
+      }
+      return reply(500, { success: false, error: 'Dashboard action failed. Check the workspace or retry using the CLI.' });
     }
-
-    // Default: Web Dashboard HTML UI
-    if (url.pathname === '/' || url.pathname === '/dashboard') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(getWebDashboardHtml());
-      return;
-    }
-
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Not Found');
   });
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
-      console.error(`\x1b[31m[ERROR]\x1b[0m Port ${port} is already in use by another process.`);
+      console.error('Dashboard port ' + port + ' is already in use.');
     } else {
-      console.error(`\x1b[31m[ERROR]\x1b[0m Dashboard server error:`, err.message);
+      console.error('Dashboard server error: ' + (err.code || 'unknown error'));
     }
   });
 
