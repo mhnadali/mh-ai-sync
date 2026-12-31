@@ -1,12 +1,14 @@
-# M.H. AI Sync 🚀
+# M.H. AI Sync
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org)
-[![Universal Agent Standard](https://img.shields.io/badge/Agentic_AI-Universal_Context-9cf.svg)](https://github.com/agentic-ai-foundation/agents.md)
+[![CI](https://github.com/mhnadali/mh-ai-sync/actions/workflows/ai-sync-check.yml/badge.svg)](https://github.com/mhnadali/mh-ai-sync/actions/workflows/ai-sync-check.yml)
 
-> **A High-Performance Universal Multi-Agent Bridge & Context Synchronizer for Modern AI Coding Environments**
+Keep project instructions in sync across AI coding tools from a single `mhai.config.json`. Generate agent-specific rules, inspect drift before committing, and import existing instructions from supported formats.
 
-`M.H. AI Sync` is an production-grade bidirectional synchronization engine that seamlessly unifies project context, instructions, skills, shell tasks, coding conventions, and MCP (Model Context Protocol) configurations across major AI coding agents: **Claude Code (`CLAUDE.md`)**, **Google Antigravity (`ANTIGRAVITY.md`)**, **Hermes / Open Standard (`AGENTS.md`)**, **Cursor (`.cursorrules`)**, **Windsurf (`.windsurfrules`)**, and **GitHub Copilot (`copilot-instructions.md`)**.
+The CLI runs locally on Node.js with zero runtime dependencies. It generates instructions for Claude Code, Cursor, GitHub Copilot, Antigravity, Windsurf, and other tools, along with shared skills and MCP configuration. See the [supported formats](#-supported-ai-ecosystem-matrix) for output paths and capabilities.
+
+[Quick start](#-quick-start) · [Contributing](CONTRIBUTING.md) · [Report a bug](https://github.com/mhnadali/mh-ai-sync/issues/new/choose) · [Security](SECURITY.md) · [Releases](https://github.com/mhnadali/mh-ai-sync/releases)
 
 ---
 
@@ -28,7 +30,7 @@ Modern AI software development suffers from **"Rule Drift"** and fragmented cont
 - ⚡ **Single Source of Truth:** Centralize project overview, tech stack, build/test scripts, agent safety directives, and skills in a clean JSON schema.
 - 🖥 **Interactive Terminal TUI & Web GUI Mission Control (`mhai dashboard` / `mhai ui`):** Live full-screen terminal dashboard with real-time sync meters, token budgets, and security posture, plus a local dark-mode Web GUI on port 3840 with REST API triggers.
 - 🏢 **Enterprise Monorepo & Multi-Workspace Engine (`mhai workspaces`):** Auto-discover subpackages across Turborepo, Nx, and pnpm monorepos; cascade shared architectural contracts while preserving subpackage autonomy.
-- 🧮 **Token Budget & Prompt Health Analyzer (`mhai analyze`):** Calculate exact token consumption per agent, detect duplicate rules, and measure prompt dilution risk with a 0-100 Prompt Health Score.
+- 🧮 **Token Budget & Prompt Health Analyzer (`mhai analyze`):** Estimate token usage, detect duplicate rules, and generate a heuristic 0–100 Prompt Health Score.
 - 🪝 **Native Git Hooks (`mhai hook install`):** Zero-dependency pre-commit hook that automatically blocks local commits if secret keys leak or AI contexts drift.
 - 🎯 **Modern Cursor 2.0 (`.cursor/rules/*.mdc`):** Generates modular Cursor rules with scoped file glob matching (`globs`), descriptions, and `alwaysApply` flags.
 - 🌌 **Antigravity & Hermes Skills Packager:** Compiles modular skills into standard `skills/<skill>/SKILL.md` packages with structured YAML frontmatter.
@@ -69,13 +71,22 @@ Modern AI software development suffers from **"Rule Drift"** and fragmented cont
 ## 🚀 Quick Start
 
 ### 1. Initialize Configuration (With Stack Auto-Detection)
-Automatically detects your project language (Node.js, TypeScript, Python, Rust, Go), framework (Next.js, FastAPI, etc.), and commands:
+
+Use Node.js 18 or newer and Git to run the CLI from source. Clone the CLI, then run it from the workspace you want to manage. Replace the example paths with your local paths.
+
+```sh
+git clone https://github.com/mhnadali/mh-ai-sync.git
+cd /path/to/your/workspace
+node /path/to/mh-ai-sync/bin/index.js help
+```
+
+The following examples use `node bin/index.js` as shorthand for the path to the CLI. If you installed a release tarball, use `mhai` instead. `init` detects your language, framework, and commands.
 ```bash
 node bin/index.js init
 ```
 
 ### 2. Synchronize All Agents
-Compile your canonical configuration across all 16 AI targets simultaneously:
+Compile your canonical configuration across supported output targets. Review your working tree first because `build` updates generated files in place. The exact file count depends on configuration such as modular rules and skills.
 ```bash
 node bin/index.js build
 # or
@@ -152,8 +163,8 @@ node bin/index.js mcp
 node bin/index.js mcp remove fetch
 ```
 
-### 9. Unified Line Diff & 3-Way Merge Engine
-Inspect exact line-by-line differences between files on disk and canonical configurations, and absorb rogue rules back into `mhai.config.json`:
+### 9. Unified Diff & Rule Import
+Inspect line-by-line differences and absorb supported changes into `mhai.config.json`. Use version control to review both the source settings and regenerated files after merging.
 ```bash
 # View colored unified diffs for all drifted files (or a specific file)
 node bin/index.js diff
@@ -278,7 +289,7 @@ node bin/index.js snapshot prune 20
 ```
 
 ### 18. AI Agent Simulator & Rule Compliance Sandbox (Phase 15)
-Simulate developer prompts and risky boundary scenarios against active guidelines to measure agent obedience and discover unguarded failure modes:
+Check whether the configured rules match known scenarios using local pattern-based evaluation. Use the results to review gaps in rule coverage. The command does not run a model or measure how a particular agent behaves.
 ```bash
 # Run benchmark simulation suite across all standard risk vectors
 node bin/index.js simulate
@@ -387,5 +398,5 @@ node test_audit_deep.js   # Edge-case & modular scanner tests
 
 This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
 
-Developed with ❤️ by **M.H. Nadali** (Single Source of Truth for Multi-Agent AI Coding).
+Maintained by **M.H. Nadali**. See the [contribution guide](CONTRIBUTING.md) for setup, tests, and pull request expectations.
 
