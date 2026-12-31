@@ -12,7 +12,7 @@ cd mh-ai-sync
 npm test
 node bin/index.js status --check
 node bin/index.js audit --strict
-npm pack --dry-run
+npm run test:package
 ```
 
 Run individual suites with `node test_phase10.js` or another `test*.js` file. For tests that generate agent files, use a temporary workspace with synthetic data. The generated instructions tracked in this repository come from `mhai.config.json`. Update the canonical file and regenerate the outputs when changing its instructions.

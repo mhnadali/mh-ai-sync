@@ -1,7 +1,7 @@
 {
   "name": "mh-ai-sync",
-  "version": "2.5.0",
-  "description": "Unified bidirectional sync engine and packager for AI Coding Agents: Claude Code, Antigravity, Cursor, Windsurf, Copilot, Hermes, Cline, Roo, Aider & MCP.",
+  "version": "2.5.1",
+  "description": "Sync AI coding instructions, skills, and MCP settings from one project config. Generate agent files, import existing rules, and check drift in CI.",
   "main": "bin/index.js",
   "bin": {
     "mh-ai-sync": "./bin/index.js",
@@ -11,6 +11,7 @@
     "bin",
     "src",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {

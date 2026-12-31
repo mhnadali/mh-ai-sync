@@ -2,13 +2,15 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org)
-[![CI](https://github.com/mhnadali/mh-ai-sync/actions/workflows/ai-sync-check.yml/badge.svg)](https://github.com/mhnadali/mh-ai-sync/actions/workflows/ai-sync-check.yml)
+[![CI](https://github.com/mhnadali/mh-ai-sync/actions/workflows/verify.yml/badge.svg)](https://github.com/mhnadali/mh-ai-sync/actions/workflows/verify.yml)
 
 Keep project instructions in sync across AI coding tools from a single `mhai.config.json`. Generate agent-specific rules, inspect drift before committing, and import existing instructions from supported formats.
 
 The CLI runs locally on Node.js with zero runtime dependencies. It generates instructions for Claude Code, Cursor, GitHub Copilot, Antigravity, Windsurf, and other tools, along with shared skills and MCP configuration. See the [supported formats](#-supported-ai-ecosystem-matrix) for output paths and capabilities.
 
 [Quick start](#-quick-start) · [Contributing](CONTRIBUTING.md) · [Report a bug](https://github.com/mhnadali/mh-ai-sync/issues/new/choose) · [Security](SECURITY.md) · [Releases](https://github.com/mhnadali/mh-ai-sync/releases)
+
+Install the `.tgz` from a [GitHub release](https://github.com/mhnadali/mh-ai-sync/releases/latest) with `npm install --global ./mh-ai-sync-2.5.1.tgz`, or run directly from source using the quick start below. See [CHANGELOG.md](CHANGELOG.md) for changes and upgrade notes.
 
 ---
 
