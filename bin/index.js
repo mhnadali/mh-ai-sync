@@ -122,44 +122,52 @@ function init() {
   log(`Initialized canonical configuration file -> ${CONFIG_FILE}`);
 }
 
-function loadConfig() {
+class ConfigError extends Error {}
+
+function loadConfig({ allowMissing = false } = {}) {
   const targetPath = path.join(CWD, CONFIG_FILE);
-  if (!fs.existsSync(targetPath)) {
-    if (fs.existsSync(path.join(CWD, 'CLAUDE.md'))) {
-      log('Detected CLAUDE.md! Auto-importing into canonical format...');
-      importFrom('claude');
-      return loadConfig();
-    } else if (fs.existsSync(path.join(CWD, 'AGENTS.md'))) {
-      log('Detected AGENTS.md! Auto-importing into canonical format...');
-      importFrom('agents');
-      return loadConfig();
-    } else {
-      log(`No ${CONFIG_FILE} found. Initializing with defaults...`, "\x1b[33m");
-      init();
-      return DEFAULT_CANONICAL_SCHEMA;
+  let raw;
+  try {
+    raw = fs.readFileSync(targetPath, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      if (allowMissing) return null;
+      throw new ConfigError(`Missing ${CONFIG_FILE}. Run \`mhai init\` or \`mhai import <source>\`.`);
     }
+    throw new ConfigError(`Cannot read ${CONFIG_FILE} (${err.code || 'I/O error'}). Check the path and file permissions.`);
   }
 
+  let parsed;
   try {
-    const raw = fs.readFileSync(targetPath, 'utf-8');
-    return sanitize(JSON.parse(raw));
-  } catch (err) {
-    log(`⚠️ Warning: Failed to parse ${CONFIG_FILE} (${err.message}). Falling back to safe defaults.`, "\x1b[31m");
-    return DEFAULT_CANONICAL_SCHEMA;
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new ConfigError(`Invalid JSON in ${CONFIG_FILE}. Fix the file or restore a valid copy, then retry.`);
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new ConfigError(`${CONFIG_FILE} must contain a JSON object. Fix the file or restore a valid copy, then retry.`);
+  }
+  return sanitize(parsed);
+}
+
+function loadBuildConfig() {
+  const config = loadConfig({ allowMissing: true });
+  if (config) return config;
+
+  if (fs.existsSync(path.join(CWD, 'CLAUDE.md'))) {
+    log('Detected CLAUDE.md. Importing it into canonical configuration.');
+    importFrom('claude');
+  } else if (fs.existsSync(path.join(CWD, 'AGENTS.md'))) {
+    log('Detected AGENTS.md. Importing it into canonical configuration.');
+    importFrom('agents');
+  } else {
+    init();
+  }
+  return loadConfig();
 }
 
 function importFrom(sourceType) {
   const targetPath = path.join(CWD, CONFIG_FILE);
-  let baseConfig = DEFAULT_CANONICAL_SCHEMA;
-  
-  if (fs.existsSync(targetPath)) {
-    try {
-      baseConfig = sanitize(JSON.parse(fs.readFileSync(targetPath, 'utf-8')));
-    } catch {
-      baseConfig = DEFAULT_CANONICAL_SCHEMA;
-    }
-  }
+  const baseConfig = loadConfig({ allowMissing: true }) || DEFAULT_CANONICAL_SCHEMA;
 
   const sourceFiles = {
     claude: 'CLAUDE.md',
@@ -208,7 +216,7 @@ function importFrom(sourceType) {
 }
 
 function build(redact = false, syncWorkspaces = false) {
-  const config = loadConfig();
+  const config = loadBuildConfig();
   const taskState = loadTaskState(CWD);
   const taskBanner = generateTaskBanner(taskState);
 
@@ -332,16 +340,16 @@ function status(checkOnly = false, checkWorkspaces = false) {
 }
 
 function manageWorkspaces(action = 'list') {
-  const config = loadConfig();
   const workspaces = discoverWorkspaces(CWD);
 
   if (action === 'sync' || action === 'build') {
+    const config = loadBuildConfig();
     const taskState = loadTaskState(CWD);
     const banner = generateTaskBanner(taskState);
     const res = syncAllWorkspaces(config, CWD, banner);
     log(`✔ Synchronized AI contexts across ${res.workspacesCount} monorepo workspaces!`);
   } else if (action === 'status' || action === 'check') {
-    const wsStatus = checkWorkspacesStatus(config, CWD);
+    const wsStatus = checkWorkspacesStatus(loadConfig(), CWD);
     console.log(formatWorkspacesReport(workspaces));
     if (wsStatus.isAllClean) {
       log('✨ All monorepo workspaces are fully synchronized!');
@@ -475,7 +483,7 @@ function analyze() {
 }
 
 function optimize(applyChanges = false) {
-  const config = loadConfig();
+  const config = applyChanges ? loadBuildConfig() : loadConfig();
   log('Running AI Context Optimization & Semantic Distillation...', '\x1b[36m');
   const result = optimizeContext(config);
   console.log(formatOptimizationReport(result));
@@ -612,8 +620,6 @@ function runSimulation(promptArg, options = {}) {
 }
 
 function manageMcp(subcommand, arg1, ...restArgs) {
-  const config = loadConfig();
-
   if (subcommand === 'presets' || subcommand === 'hub') {
     console.log(formatPresetsList());
   } else if (subcommand === 'add' || subcommand === 'install') {
@@ -623,6 +629,7 @@ function manageMcp(subcommand, arg1, ...restArgs) {
       process.exit(1);
     }
     try {
+      const config = loadBuildConfig();
       const customOptions = {};
       if (restArgs.length > 0) {
         customOptions.args = restArgs;
@@ -643,7 +650,7 @@ function manageMcp(subcommand, arg1, ...restArgs) {
       log('✖ Please specify the server name to remove: mhai mcp remove <name>', "\x1b[31m");
       process.exit(1);
     }
-    const { config: updatedConfig, removed, reason } = removeMcpServer(config, arg1);
+    const { config: updatedConfig, removed, reason } = removeMcpServer(loadConfig(), arg1);
     if (!removed) {
       log(`✖ ${reason}`, "\x1b[31m");
       process.exit(1);
@@ -653,7 +660,7 @@ function manageMcp(subcommand, arg1, ...restArgs) {
     build();
   } else {
     // default: list
-    console.log(formatMcpList(config));
+    console.log(formatMcpList(loadConfig({ allowMissing: true }) || {}));
   }
 }
 
@@ -676,7 +683,7 @@ function showDiff(filterFile = null) {
 }
 
 function smartMerge(filterFile = null) {
-  const config = loadConfig();
+  const config = loadBuildConfig();
   log('Analyzing drifted files for rules and command changes...', "\x1b[36m");
   const mergeResult = mergeAllDriftedFiles(config, CWD, filterFile);
 
@@ -874,112 +881,122 @@ A Unified Bridge for Multi-Agent AI Coding Systems
 const args = process.argv.slice(2);
 const command = args[0] || 'build';
 
-switch (command) {
-  case 'init':
-    init();
-    break;
-  case 'build':
-  case 'sync':
-    if (args.includes('--merge')) {
-      smartMerge();
-    } else {
-      build(args.includes('--redact'), args.includes('--workspaces') || args.includes('--all'));
-    }
-    break;
-  case 'diff':
-    showDiff(args[1]);
-    break;
-  case 'merge':
-    smartMerge(args[1]);
-    break;
-  case 'watch':
-    watch();
-    break;
-  case 'status':
-    status(args.includes('--check'), args.includes('--workspaces') || args.includes('--all'));
-    break;
-  case 'audit':
-  case 'lint':
-    audit(args.includes('--strict'));
-    if (args.includes('--conflicts')) {
+function dispatch() {
+  switch (command) {
+    case 'init':
+      init();
+      break;
+    case 'build':
+    case 'sync':
+      if (args.includes('--merge')) {
+        smartMerge();
+      } else {
+        build(args.includes('--redact'), args.includes('--workspaces') || args.includes('--all'));
+      }
+      break;
+    case 'diff':
+      showDiff(args[1]);
+      break;
+    case 'merge':
+      smartMerge(args[1]);
+      break;
+    case 'watch':
+      watch();
+      break;
+    case 'status':
+      status(args.includes('--check'), args.includes('--workspaces') || args.includes('--all'));
+      break;
+    case 'audit':
+    case 'lint':
+      audit(args.includes('--strict'));
+      if (args.includes('--conflicts')) {
+        checkRulesConflicts(args.includes('--strict'));
+      }
+      break;
+    case 'optimize':
+    case 'compress':
+      optimize(args.includes('--apply') || args.includes('-a'));
+      break;
+    case 'conflicts':
+    case 'contradictions':
       checkRulesConflicts(args.includes('--strict'));
+      break;
+    case 'snapshot':
+    case 'snapshots':
+    case 'snap':
+      manageSnapshots(args[1], args[2], ...args.slice(3));
+      break;
+    case 'rollback':
+    case 'revert':
+      runRollback(args[1]);
+      break;
+    case 'simulate':
+    case 'simulation':
+    case 'sandbox':
+      runSimulation(args[1], { strict: args.includes('--strict') });
+      break;
+    case 'analyze':
+    case 'tokens':
+    case 'token':
+      analyze();
+      break;
+    case 'dashboard':
+    case 'ui':
+    case 'dash': {
+      const portIdx = args.indexOf('--port');
+      const customPort = portIdx !== -1 && args[portIdx + 1] ? parseInt(args[portIdx + 1], 10) : 3840;
+      showDashboard({
+        web: args.includes('--web') || args.includes('-w'),
+        port: customPort,
+        snapshot: args.includes('--snapshot') || args.includes('--once')
+      });
+      break;
     }
-    break;
-  case 'optimize':
-  case 'compress':
-    optimize(args.includes('--apply') || args.includes('-a'));
-    break;
-  case 'conflicts':
-  case 'contradictions':
-    checkRulesConflicts(args.includes('--strict'));
-    break;
-  case 'snapshot':
-  case 'snapshots':
-  case 'snap':
-    manageSnapshots(args[1], args[2], ...args.slice(3));
-    break;
-  case 'rollback':
-  case 'revert':
-    runRollback(args[1]);
-    break;
-  case 'simulate':
-  case 'simulation':
-  case 'sandbox':
-    runSimulation(args[1], { strict: args.includes('--strict') });
-    break;
-  case 'analyze':
-  case 'tokens':
-  case 'token':
-    analyze();
-    break;
-  case 'dashboard':
-  case 'ui':
-  case 'dash': {
-    const portIdx = args.indexOf('--port');
-    const customPort = portIdx !== -1 && args[portIdx + 1] ? parseInt(args[portIdx + 1], 10) : 3840;
-    showDashboard({
-      web: args.includes('--web') || args.includes('-w'),
-      port: customPort,
-      snapshot: args.includes('--snapshot') || args.includes('--once')
-    });
-    break;
+    case 'mcp':
+      manageMcp(args[1], args[2], ...args.slice(3));
+      break;
+    case 'task':
+    case 'memory':
+      manageTask(args[1], args[2], args[3]);
+      break;
+    case 'workspaces':
+    case 'monorepo':
+    case 'ws':
+      manageWorkspaces(args[1] || 'list');
+      break;
+    case 'hook':
+    case 'hooks':
+      manageHook(args[1] || 'status');
+      break;
+    case 'remote':
+    case 'remotes':
+      (async () => {
+        await manageRemote(args[1], args[2], args[3], ...args.slice(4));
+      })();
+      break;
+    case 'pull':
+      (async () => {
+        await runPull(args[1], ...args.slice(2));
+      })();
+      break;
+    case 'ci':
+    case 'github-action':
+      setupCi();
+      break;
+    case 'import':
+      importFrom(args[1] || 'claude');
+      break;
+    case 'help':
+    default:
+      printHelp();
+      break;
   }
-  case 'mcp':
-    manageMcp(args[1], args[2], ...args.slice(3));
-    break;
-  case 'task':
-  case 'memory':
-    manageTask(args[1], args[2], args[3]);
-    break;
-  case 'workspaces':
-  case 'monorepo':
-  case 'ws':
-    manageWorkspaces(args[1] || 'list');
-    break;
-  case 'hook':
-  case 'hooks':
-    manageHook(args[1] || 'status');
-    break;
-  case 'remote':
-  case 'remotes':
-    (async () => {
-      await manageRemote(args[1], args[2], args[3], ...args.slice(4));
-    })();
-    break;
-  case 'pull':
-    (async () => {
-      await runPull(args[1], ...args.slice(2));
-    })();
-    break;
-  case 'ci':
-  case 'github-action':
-    setupCi();
-    break;
-  case 'import':
-    importFrom(args[1] || 'claude');
-    break;
-  case 'help':
-  default:
-    printHelp();
-    break;
+}
+
+try {
+  dispatch();
+} catch (error) {
+  if (!(error instanceof ConfigError)) throw error;
+  console.error(error.message);
+  process.exitCode = 1;
 }

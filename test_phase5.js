@@ -84,6 +84,7 @@ console.log('\n🔹 Test 5: CLI `analyze` and `hook` commands execution...');
 const cliPath = path.join(__dirname, 'bin', 'index.js');
 
 // Run analyze command in sandbox
+execSync(`node "${cliPath}" init`, { cwd: SANDBOX_DIR, stdio: 'pipe' });
 const analyzeOutput = execSync(`node "${cliPath}" analyze`, { cwd: SANDBOX_DIR, encoding: 'utf8' });
 assert.ok(analyzeOutput.includes('Prompt Health Score'), 'CLI analyze output must include score');
 assert.ok(analyzeOutput.includes('Target Breakdown'), 'CLI analyze output must include breakdown');
