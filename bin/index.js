@@ -365,11 +365,17 @@ function manageWorkspaces(action = 'list') {
 
 function showDashboard(options = {}) {
   if (options.web) {
-    const port = options.port || 3840;
+    const port = options.port ?? 3840;
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      console.error('Dashboard port must be an integer from 0 to 65535.');
+      process.exitCode = 1;
+      return;
+    }
     const server = createDashboardServer(CWD, port);
-    server.listen(port, () => {
+    server.on('error', () => { process.exitCode = 1; });
+    server.listen(port, '127.0.0.1', () => {
       log(`\n🚀 \x1b[1m\x1b[36mM.H. AI Sync Mission Control Web GUI\x1b[0m active!`, "\x1b[32m");
-      log(`👉 Open dashboard in browser: \x1b[1m\x1b[34mhttp://localhost:${port}\x1b[0m\n`);
+      log(`👉 Open dashboard in browser: \x1b[1m\x1b[34mhttp://127.0.0.1:${server.address().port}\x1b[0m\n`);
       log('Press Ctrl+C to shut down.');
     });
   } else {
@@ -859,7 +865,7 @@ A Unified Bridge for Multi-Agent AI Coding Systems
                 - workspaces status        : Verify synchronization across all workspaces
   \x1b[32mdashboard\x1b[0m (ui)    Launch interactive Terminal TUI or Web GUI dashboard:
                 - dashboard                : Live interactive TUI mission control in terminal
-                - dashboard --web          : Launch local dark-mode Web GUI on http://localhost:3840
+                - dashboard --web          : Launch local Web GUI on http://127.0.0.1:3840
                 - dashboard --snapshot     : Print static TUI snapshot and exit (ideal for scripts/CI)
   \x1b[32mimport <src>\x1b[0m   Import from 'claude', 'cursor', 'agents', 'cline', or 'aider'
   \x1b[32mhelp\x1b[0m           Show this help menu
@@ -944,7 +950,7 @@ function dispatch() {
     case 'ui':
     case 'dash': {
       const portIdx = args.indexOf('--port');
-      const customPort = portIdx !== -1 && args[portIdx + 1] ? parseInt(args[portIdx + 1], 10) : 3840;
+      const customPort = portIdx === -1 ? 3840 : Number(args[portIdx + 1]);
       showDashboard({
         web: args.includes('--web') || args.includes('-w'),
         port: customPort,
